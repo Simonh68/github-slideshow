@@ -1,0 +1,14 @@
+{
+  "id": "pilot-2026-08-29",
+  "language": "en",
+  "title": "A small news site designed to think like a serious newsroom",
+  "summary": "A sharp front page, clear hierarchy and a manageable archive — without a heavy publishing system or a compromised reading experience.",
+  "body": [
+    "This pilot is designed for a compact newsroom publishing a small number of strong stories each day, without sacrificing a serious visual identity or permanent links.",
+    "Every story is stored as an independent content file. The front page shows the latest article, while its direct link continues to work after newer stories are published.",
+    "The language preference is saved on the reader's device, so a visitor who chooses English or Hebrew returns to the same language."
+  ],
+  "author": "The Edition Desk",
+  "publishedAt": "2026-08-29T00:00:00.000Z",
+  "updatedAt": "2026-08-29T00:00:00.000Z"
+}
