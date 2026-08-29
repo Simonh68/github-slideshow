@@ -1,0 +1,143 @@
+name: Import article from Google Docs
+
+on:
+  issues:
+    types: [opened]
+
+permissions:
+  contents: write
+  issues: write
+
+jobs:
+  import:
+    if: >-
+      github.event.issue.user.login == github.repository_owner &&
+      startsWith(github.event.issue.title, '[NEWS-IMPORT]')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the published site
+        uses: actions/checkout@v4
+        with:
+          ref: news-pilot
+          fetch-depth: 0
+
+      - name: Read the Google Doc
+        id: import
+        env:
+          ISSUE_BODY: ${{ github.event.issue.body }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+          ISSUE_CREATED_AT: ${{ github.event.issue.created_at }}
+        run: |
+          node <<'NODE'
+          const fs = require("fs");
+          const path = require("path");
+
+          function fail(message) {
+            throw new Error(message);
+          }
+
+          const request = process.env.ISSUE_BODY || "";
+          const languageMatch = request.match(/^LANGUAGE:\s*(he|en)\s*$/mi);
+          const urlMatch = request.match(/^DOC_URL:\s*(\S+)\s*$/mi);
+          if (!languageMatch || !urlMatch) fail("The import request is missing a language or document URL.");
+
+          const language = languageMatch[1].toLowerCase();
+          const documentUrl = new URL(urlMatch[1]);
+          if (documentUrl.protocol !== "https:" || documentUrl.hostname !== "docs.google.com") {
+            fail("Only HTTPS links from docs.google.com are accepted.");
+          }
+
+          const idMatch = documentUrl.pathname.match(/^\/document\/d\/([A-Za-z0-9_-]+)/);
+          if (!idMatch) fail("Use the normal Google Docs sharing link.");
+          const exportUrl = "https://docs.google.com/document/d/" + idMatch[1] + "/export?format=txt";
+
+          (async () => {
+            const response = await fetch(exportUrl, { redirect: "follow" });
+            if (!response.ok) fail("Google Docs returned HTTP " + response.status + ". Check the sharing permission.");
+
+            let text = (await response.text()).replace(/\r/g, "").replace(/\0/g, "").trim();
+            if (!text || text.length > 400000) fail("The document is empty or larger than 400 KB.");
+            if (/ServiceLogin|accounts\.google\.com|Sign in to continue/i.test(text)) {
+              fail('The document is not public. Set sharing to "Anyone with the link".');
+            }
+
+            let blocks = text.split(/\n\s*\n+/).map(value => value.replace(/\n+/g, " ").replace(/[ \t]+/g, " ").trim()).filter(Boolean);
+            if (blocks.length < 3) {
+              blocks = text.split("\n").map(value => value.replace(/[ \t]+/g, " ").trim()).filter(Boolean);
+            }
+            if (blocks.length < 3) fail("The document needs a title, a summary and at least one body paragraph.");
+
+            const title = blocks.shift();
+            const summary = blocks.shift();
+            const articleId = "article-" + String(process.env.ISSUE_NUMBER).padStart(4, "0");
+            const publishedAt = process.env.ISSUE_CREATED_AT || new Date().toISOString();
+            const article = {
+              id: articleId,
+              language,
+              title,
+              summary,
+              body: blocks,
+              author: language === "he" ? "מערכת המהדורה" : "The Edition Desk",
+              publishedAt,
+              updatedAt: new Date().toISOString()
+            };
+
+            const contentDir = "content";
+            const archiveDir = path.join(contentDir, "articles", language);
+            fs.mkdirSync(archiveDir, { recursive: true });
+            const json = JSON.stringify(article, null, 2) + "\n";
+            fs.writeFileSync(path.join(archiveDir, articleId + ".json"), json);
+            fs.writeFileSync(path.join(contentDir, "article-" + language + ".json"), json);
+
+            const indexPath = path.join(contentDir, "index-" + language + ".json");
+            let entries = [];
+            if (fs.existsSync(indexPath)) {
+              try {
+                const parsed = JSON.parse(fs.readFileSync(indexPath, "utf8"));
+                if (Array.isArray(parsed)) entries = parsed;
+              } catch (error) {
+                entries = [];
+              }
+            }
+            const metadata = { id: articleId, title, summary, publishedAt, language };
+            entries = [metadata].concat(entries.filter(entry => entry && entry.id !== articleId));
+            fs.writeFileSync(indexPath, JSON.stringify(entries, null, 2) + "\n");
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, "article_id=" + articleId + "\narticle_lang=" + language + "\n");
+          })().catch(error => {
+            console.error(error.message);
+            process.exit(1);
+          });
+          NODE
+
+      - name: Publish the update
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add content
+          if git diff --cached --quiet; then
+            exit 0
+          fi
+          git commit -m "Publish article from Google Docs (#${{ github.event.issue.number }})"
+          git push origin HEAD:news-pilot
+
+      - name: Confirm publication
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+          ARTICLE_ID: ${{ steps.import.outputs.article_id }}
+          ARTICLE_LANG: ${{ steps.import.outputs.article_lang }}
+        run: |
+          ARTICLE_URL="https://simonh68.github.io/github-slideshow/article/?lang=${ARTICLE_LANG}&id=${ARTICLE_ID}"
+          gh issue edit "${ISSUE_NUMBER}" --body "Import completed automatically. The original Google Docs URL was removed."
+          gh issue comment "${ISSUE_NUMBER}" --body "Published: ${ARTICLE_URL}"
+          gh issue close "${ISSUE_NUMBER}" --reason completed
+
+      - name: Explain a failed import
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+        run: |
+          gh issue comment "${ISSUE_NUMBER}" --body "The import failed. Confirm that this is a normal Google Docs link, sharing is set to Anyone with the link, and the document contains a title, summary, and body."
