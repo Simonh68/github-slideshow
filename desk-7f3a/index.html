@@ -13,7 +13,7 @@
 <body>
   <main class="shell">
     <header class="mast"><strong>המהדורה העצמאית</strong><span class="badge">חדר עריכה</span></header>
-    <section class="intro"><h1>פרסום מתוך Google Docs</h1><p>מדביקים קישור למסמך, מאמתים את הבקשה ב‑GitHub, והכתבה מתפרסמת בדף הבית עם קישור קבוע בארכיון.</p></section>
+    <section class="intro"><h1>פרסום מתוך Google Docs</h1><p>מדביקים קישור למסמך, מאשרים שינוי קטן בחשבון GitHub שלך, והכתבה מתפרסמת בדף הבית עם קישור קבוע בארכיון.</p></section>
     <section class="panel">
       <form id="importForm" novalidate>
         <fieldset>
@@ -27,7 +27,7 @@
         <input id="docUrl" name="docUrl" type="url" inputmode="url" autocomplete="url" placeholder="https://docs.google.com/document/d/…" required>
         <p class="help">המסמך חייב להיות מוגדר לצפייה עבור “כל מי שיש לו קישור”.</p>
         <p class="error" id="error" role="alert"></p>
-        <button class="submit" type="submit">המשך לאימות ופרסום ב‑GitHub</button>
+        <button class="submit" type="submit">המשך לאימות ולפרסום ב‑GitHub</button>
       </form>
       <div class="steps">
         <h2>מבנה המסמך</h2>
@@ -37,7 +37,7 @@
           <li>כל הפסקאות הבאות הן גוף הכתבה.</li>
         </ol>
       </div>
-      <div class="security"><strong>הגנת פרסום</strong>הדף אינו מקושר מהאתר ואינו מופיע במנועי חיפוש. גם מי שמוצא אותו לא יכול לפרסם: המערכת מקבלת בקשות רק מחשבון GitHub של בעל המאגר.</div>
+      <div class="security"><strong>הגנת פרסום</strong>הדף אינו מקושר מהאתר ואינו מופיע במנועי חיפוש. גם מי שמוצא אותו לא יכול לפרסם: השינוי נכתב רק לאחר אימות בחשבון GitHub של בעל המאגר.</div>
     </section>
     <a class="site-link" href="../">צפייה באתר הציבורי ←</a>
   </main>
@@ -51,9 +51,11 @@
         var url=new URL(input.value.trim());
         if(url.protocol!=="https:"||url.hostname!=="docs.google.com"||!/^\/document\/d\/[A-Za-z0-9_-]+/.test(url.pathname))throw new Error();
         var language=form.elements.language.value;
-        var body="<!-- news-import-v1 -->\nLANGUAGE: "+language+"\nDOC_URL: "+url.href+"\n";
-        var title="[NEWS-IMPORT] "+language.toUpperCase()+" "+new Date().toISOString();
-        location.href="https://github.com/Simonh68/github-slideshow/issues/new?title="+encodeURIComponent(title)+"&body="+encodeURIComponent(body);
+        var createdAt=new Date().toISOString();
+        var request=JSON.stringify({version:1,language:language,docUrl:url.href,createdAt:createdAt},null,2);
+        var filename=".news-requests/request-"+createdAt.replace(/\D/g,"").slice(0,17)+".json";
+        var query=new URLSearchParams({filename:filename,value:request,message:"Queue Google Docs article"});
+        location.href="https://github.com/Simonh68/github-slideshow/new/news-pilot?"+query.toString();
       }catch(e){error.textContent="יש להדביק קישור תקין למסמך Google Docs."}
     });
   })();

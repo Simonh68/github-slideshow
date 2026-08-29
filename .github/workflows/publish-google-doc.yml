@@ -1,0 +1,145 @@
+name: Publish Google Docs article
+
+on:
+  push:
+    branches: [news-pilot]
+    paths:
+      - ".news-requests/**"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: news-pilot-publisher
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.actor == github.repository_owner
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the publishing branch
+        uses: actions/checkout@v4
+        with:
+          ref: news-pilot
+          fetch-depth: 2
+
+      - name: Import document
+        id: import
+        env:
+          REQUEST_COMMIT: ${{ github.sha }}
+        run: |
+          node <<'NODE'
+          const fs = require("fs");
+          const path = require("path");
+          const { execFileSync } = require("child_process");
+
+          function fail(message) {
+            throw new Error(message);
+          }
+
+          const commit = process.env.REQUEST_COMMIT;
+          const changed = execFileSync("git", ["diff-tree", "--no-commit-id", "--name-only", "-r", commit], { encoding: "utf8" })
+            .split("\n")
+            .map(value => value.trim())
+            .filter(Boolean);
+          const requestPath = changed.find(value => /^\.news-requests\/request-[a-zA-Z0-9_-]+\.json$/.test(value));
+          if (!requestPath || !fs.existsSync(requestPath)) fail("No valid publishing request was found in this commit.");
+
+          let request;
+          try {
+            request = JSON.parse(fs.readFileSync(requestPath, "utf8"));
+          } catch (error) {
+            fail("The publishing request is not valid JSON.");
+          }
+
+          const language = request && request.language;
+          if (request.version !== 1 || (language !== "he" && language !== "en")) {
+            fail("The publishing request has an unsupported version or language.");
+          }
+
+          const documentUrl = new URL(request.docUrl);
+          if (documentUrl.protocol !== "https:" || documentUrl.hostname !== "docs.google.com") {
+            fail("Only HTTPS links from docs.google.com are accepted.");
+          }
+
+          const idMatch = documentUrl.pathname.match(/^\/document\/d\/([A-Za-z0-9_-]+)/);
+          if (!idMatch) fail("Use the normal Google Docs sharing link.");
+          const exportUrl = "https://docs.google.com/document/d/" + idMatch[1] + "/export?format=txt";
+
+          (async () => {
+            const response = await fetch(exportUrl, { redirect: "follow" });
+            if (!response.ok) fail("Google Docs returned HTTP " + response.status + ". Check the sharing permission.");
+
+            let text = (await response.text()).replace(/\r/g, "").replace(/\0/g, "").trim();
+            if (!text || text.length > 400000) fail("The document is empty or larger than 400 KB.");
+            if (/ServiceLogin|accounts\.google\.com|Sign in to continue/i.test(text)) {
+              fail('The document is not public. Set sharing to "Anyone with the link".');
+            }
+
+            let blocks = text.split(/\n\s*\n+/).map(value => value.replace(/\n+/g, " ").replace(/[ \t]+/g, " ").trim()).filter(Boolean);
+            if (blocks.length < 3) {
+              blocks = text.split("\n").map(value => value.replace(/[ \t]+/g, " ").trim()).filter(Boolean);
+            }
+            if (blocks.length < 3) fail("The document needs a title, a summary and at least one body paragraph.");
+
+            const title = blocks.shift();
+            const summary = blocks.shift();
+            const articleId = "article-" + commit.slice(0, 12).toLowerCase();
+            const requestedDate = new Date(request.createdAt);
+            const publishedAt = Number.isNaN(requestedDate.valueOf()) ? new Date().toISOString() : requestedDate.toISOString();
+            const article = {
+              id: articleId,
+              language,
+              title,
+              summary,
+              body: blocks,
+              author: language === "he" ? "מערכת המהדורה" : "The Edition Desk",
+              publishedAt,
+              updatedAt: new Date().toISOString()
+            };
+
+            const contentDir = "content";
+            const archiveDir = path.join(contentDir, "articles", language);
+            fs.mkdirSync(archiveDir, { recursive: true });
+            const json = JSON.stringify(article, null, 2) + "\n";
+            fs.writeFileSync(path.join(archiveDir, articleId + ".json"), json);
+            fs.writeFileSync(path.join(contentDir, "article-" + language + ".json"), json);
+
+            const indexPath = path.join(contentDir, "index-" + language + ".json");
+            let entries = [];
+            if (fs.existsSync(indexPath)) {
+              try {
+                const parsed = JSON.parse(fs.readFileSync(indexPath, "utf8"));
+                if (Array.isArray(parsed)) entries = parsed;
+              } catch (error) {
+                entries = [];
+              }
+            }
+            const metadata = { id: articleId, title, summary, publishedAt, language };
+            entries = [metadata].concat(entries.filter(entry => entry && entry.id !== articleId));
+            fs.writeFileSync(indexPath, JSON.stringify(entries, null, 2) + "\n");
+            fs.rmSync(requestPath);
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, "article_id=" + articleId + "\narticle_lang=" + language + "\n");
+          })().catch(error => {
+            console.error(error.message);
+            process.exit(1);
+          });
+          NODE
+
+      - name: Publish the article
+        env:
+          ARTICLE_ID: ${{ steps.import.outputs.article_id }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add content .news-requests
+          git commit -m "Publish Google Docs article (${ARTICLE_ID})"
+          git push origin HEAD:news-pilot
+
+      - name: Add the permanent link to the run summary
+        env:
+          ARTICLE_ID: ${{ steps.import.outputs.article_id }}
+          ARTICLE_LANG: ${{ steps.import.outputs.article_lang }}
+        run: |
+          echo "Published: https://simonh68.github.io/github-slideshow/article/?lang=${ARTICLE_LANG}&id=${ARTICLE_ID}" >> "${GITHUB_STEP_SUMMARY}"
