@@ -4,6 +4,16 @@ import test from "node:test";
 
 const siteUrl = new URL("../../index.html", import.meta.url);
 const articleUrl = new URL("../../article/index.html", import.meta.url);
+const apiConfigUrl = new URL("../../api-config.js", import.meta.url);
+
+test("public site is connected to the read API without embedding a writer secret", async () => {
+  const config = await readFile(apiConfigUrl, "utf8");
+  assert.match(
+    config,
+    /window\.NEWS_PILOT_API = "https:\/\/independent-news-pilot\.independent-news-pilot-worker\.workers\.dev"/,
+  );
+  assert.doesNotMatch(config, /#token=|Bearer\s|token_hash|author_id/);
+});
 
 test("remote article updates the lead while the static archive stays isolated", async () => {
   const html = await readFile(siteUrl, "utf8");
