@@ -48,6 +48,7 @@
   <section class="archive" id="archive"><div class="section-title"><h2 data-t="archive"></h2><span>↘</span></div><div class="archive-list" id="archiveList"></div></section>
   <footer><strong data-t="masthead"></strong><p data-t="footer"></p></footer>
 </main>
+<script src="api-config.js"></script>
 <script>
 (function(){
   var content={
@@ -55,22 +56,34 @@
     en:{edition:"Independent pilot edition",masthead:"The Independent Edition",subtitle:"News, business and analysis — clear, precise, essential",nav:["Home","Israel","World","Business","Technology","Opinion","Archive"],now:"Now",breaking:"A new bilingual pilot: one newsroom experience in English and Hebrew.",leadKicker:"The lead",leadTitle:"A small news site designed to think like a serious newsroom",leadDeck:"A sharp front page, clear hierarchy and a manageable archive — without a heavy publishing system or a compromised reading experience.",byline:"The Edition Desk",readTime:"4 min read",heroAlt:"An urban street in a business district during the early morning",latest:"Latest updates",latestItems:[["Business","The essential numbers for the morning, in one place","08:40"],["Technology","New tools are changing the work of newsrooms","08:12"],["World","Five developments worth watching today","07:35"],["Opinion","Why a small publication can be faster and more precise","06:55"]],analysisLabel:"Analysis",analysisTitle:"Less noise, more context: a different model for news",analysisBody:"The page is designed for a small number of strong daily stories, with permanent links and a public archive.",marketLabel:"At a glance",marketTitle:"The numbers that will accompany each edition",market:[["Markets","Live data"],["Currencies","Live data"],["Interest rates","Live data"]],note:"Demo figures will later be replaced with live, verified data.",archive:"From the archive",archiveItems:[["Aug. 28, 2026","A short guide to understanding a complex news event"],["Aug. 27, 2026","Three questions to ask before publishing a number"],["Aug. 26, 2026","What makes a news source trustworthy over time"]],footer:"Independent pilot · Page content is for structural demonstration only"}
   };
   var key="independent-news-language",lang=localStorage.getItem(key)==="en"?"en":"he",toggle=document.getElementById("languageToggle");
+  function applyLeadArticle(article,requestedLang){
+    if(requestedLang!==lang||!article)return false;
+    if(article.title)document.querySelector('[data-t="leadTitle"]').textContent=article.title;
+    if(article.summary)document.querySelector('[data-t="leadDeck"]').textContent=article.summary;
+    if(article.author)document.querySelector('[data-t="byline"]').textContent=article.author+(article.column?" · "+article.column:"");
+    if(article.id)document.getElementById("leadLink").href="article/?lang="+requestedLang+"&id="+encodeURIComponent(article.id);
+    return true;
+  }
+  function applyArchiveItems(items,requestedLang){
+    if(requestedLang!==lang||!Array.isArray(items)||!items.length)return false;
+    var list=document.getElementById("archiveList");list.textContent="";
+    items.slice(0,12).forEach(function(item){
+      var link=document.createElement("a"),card=document.createElement("article"),time=document.createElement("time"),title=document.createElement("h3"),arrow=document.createElement("span");
+      link.href="article/?lang="+requestedLang+"&id="+encodeURIComponent(item.id);time.textContent=new Intl.DateTimeFormat(requestedLang==="en"?"en-US":"he-IL",{year:"numeric",month:"short",day:"numeric"}).format(new Date(item.publishedAt));
+      title.textContent=item.title||"";arrow.textContent=requestedLang==="en"?"→":"←";card.append(time,title,arrow);link.appendChild(card);list.appendChild(link);
+    });
+    return true;
+  }
+  function loadStaticPublishedArticle(requestedLang){
+    fetch("content/article-"+requestedLang+".json",{cache:"no-store"}).then(function(response){if(!response.ok)throw new Error("article");return response.json()}).then(function(article){applyLeadArticle(article,requestedLang)}).catch(function(){});
+    fetch("content/index-"+requestedLang+".json",{cache:"no-store"}).then(function(response){if(!response.ok)throw new Error("archive");return response.json()}).then(function(items){applyArchiveItems(items,requestedLang)}).catch(function(){});
+  }
   function loadPublishedArticle(requestedLang){
-    fetch("content/article-"+requestedLang+".json",{cache:"no-store"}).then(function(response){if(!response.ok)throw new Error("article");return response.json()}).then(function(article){
-      if(requestedLang!==lang)return;
-      if(article.title)document.querySelector('[data-t="leadTitle"]').textContent=article.title;
-      if(article.summary)document.querySelector('[data-t="leadDeck"]').textContent=article.summary;
-      if(article.id)document.getElementById("leadLink").href="article/?lang="+requestedLang+"&id="+encodeURIComponent(article.id);
-    }).catch(function(){});
-    fetch("content/index-"+requestedLang+".json",{cache:"no-store"}).then(function(response){if(!response.ok)throw new Error("archive");return response.json()}).then(function(items){
-      if(requestedLang!==lang||!Array.isArray(items)||!items.length)return;
-      var list=document.getElementById("archiveList");list.textContent="";
-      items.slice(0,12).forEach(function(item){
-        var link=document.createElement("a"),card=document.createElement("article"),time=document.createElement("time"),title=document.createElement("h3"),arrow=document.createElement("span");
-        link.href="article/?lang="+requestedLang+"&id="+encodeURIComponent(item.id);time.textContent=new Intl.DateTimeFormat(requestedLang==="en"?"en-US":"he-IL",{year:"numeric",month:"short",day:"numeric"}).format(new Date(item.publishedAt));
-        title.textContent=item.title||"";arrow.textContent=requestedLang==="en"?"→":"←";card.append(time,title,arrow);link.appendChild(card);list.appendChild(link);
-      });
-    }).catch(function(){});
+    var api=String(window.NEWS_PILOT_API||"").replace(/\/+$/,"");
+    if(!api){loadStaticPublishedArticle(requestedLang);return}
+    fetch(api+"/api/articles?lang="+requestedLang+"&limit=12",{cache:"no-store"}).then(function(response){if(!response.ok)throw new Error("api");return response.json()}).then(function(data){
+      var items=data&&data.articles;if(!applyArchiveItems(items,requestedLang))throw new Error("empty");applyLeadArticle(items[0],requestedLang);
+    }).catch(function(){loadStaticPublishedArticle(requestedLang)});
   }
   function render(){
     var c=content[lang],isEn=lang==="en",page=document.querySelector(".page");

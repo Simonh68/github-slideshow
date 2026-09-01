@@ -1,0 +1,13 @@
+name = "independent-news-pilot"
+main = "src/index.js"
+compatibility_date = "2026-08-31"
+workers_dev = true
+
+[[d1_databases]]
+binding = "DB"
+database_name = "independent-news-pilot"
+database_id = "REPLACE_WITH_D1_DATABASE_ID"
+
+[vars]
+PUBLIC_SITE_ORIGIN = "https://simonh68.github.io"
+PUBLIC_ARTICLE_BASE = "https://simonh68.github.io/github-slideshow/article/"
