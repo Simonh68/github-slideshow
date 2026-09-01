@@ -8,11 +8,15 @@ const apiConfigUrl = new URL("../../api-config.js", import.meta.url);
 
 test("public site is connected to the read API without embedding a writer secret", async () => {
   const config = await readFile(apiConfigUrl, "utf8");
+  const site = await readFile(siteUrl, "utf8");
+  const article = await readFile(articleUrl, "utf8");
   assert.match(
     config,
     /window\.NEWS_PILOT_API = "https:\/\/independent-news-pilot\.independent-news-pilot-worker\.workers\.dev"/,
   );
   assert.doesNotMatch(config, /#token=|Bearer\s|token_hash|author_id/);
+  assert.match(site, /api-config\.js\?v=20260901-remote1/);
+  assert.match(article, /api-config\.js\?v=20260901-remote1/);
 });
 
 test("remote article updates the lead while the static archive stays isolated", async () => {
