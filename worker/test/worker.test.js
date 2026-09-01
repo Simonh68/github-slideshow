@@ -335,6 +335,8 @@ test("serves one-field bilingual editor with preview and no CMS selectors", asyn
   assert.match(html, /תצוגה מקדימה/);
   assert.match(html, /api\/draft/);
   assert.match(html, /גרסת ביניים/);
+  assert.match(html, /saveChains=\{he:Promise\.resolve\(\),en:Promise\.resolve\(\)\}/);
+  assert.match(html, /local\[lang\]!==state\[lang\]\.source/);
   assert.match(html, /הגרסה הקודמת נשמרת בארכיון פנימי/);
   assert.doesNotMatch(html, /name="(?:article_id|author_id|column_name)"/);
   assert.doesNotMatch(html, /api\/publish|Google Docs|QR/);
