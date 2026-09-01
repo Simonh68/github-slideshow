@@ -19,87 +19,224 @@ class MemoryStatement {
     const slot = this.database.slot;
     if (this.sql.includes("token_hash = ?1")) {
       return this.args[0] === slot.token_hash && slot.active === 1
-        ? { ...slot }
+        ? this.database.authRow()
         : null;
     }
-    if (this.sql.includes("article_id = ?1")) {
+    if (this.sql.includes("s.article_id = ?1")) {
       return this.args[0] === slot.article_id
-        ? this.database.publicRow(true, this.sql.includes("title_en AS title") ? "en" : "he")
+        ? this.database.publicRow(true, this.sql.includes("v.title_en AS title") ? "en" : "he")
         : null;
     }
     return null;
   }
 
   async all() {
-    const language = this.sql.includes("title_en AS title") ? "en" : "he";
+    const language = this.sql.includes("v.title_en AS title") ? "en" : "he";
     return { results: [this.database.publicRow(false, language)] };
   }
 
   async run() {
-    if (!this.sql.startsWith("UPDATE remote_article_slot")) {
-      return { meta: { changes: 0 } };
+    const db = this.database;
+    const slot = db.slot;
+
+    if (this.sql.startsWith("INSERT INTO article_draft")) {
+      const [slotKey, source, title, subtitle, body, timestamp] = this.args;
+      if (slotKey !== slot.slot_key) return { meta: { changes: 0 } };
+      const language = this.sql.includes("source_he") ? "he" : "en";
+      db.draft ||= {
+        slot_key: slotKey,
+        source_he: "",
+        title_he: "",
+        subtitle_he: "",
+        body_he: "",
+        he_saved_at: null,
+        source_en: "",
+        title_en: "",
+        subtitle_en: "",
+        body_en: "",
+        en_saved_at: null,
+        created_at: timestamp,
+        updated_at: timestamp,
+      };
+      Object.assign(db.draft, {
+        [`source_${language}`]: source,
+        [`title_${language}`]: title,
+        [`subtitle_${language}`]: subtitle,
+        [`body_${language}`]: body,
+        [`${language}_saved_at`]: timestamp,
+        updated_at: timestamp,
+      });
+      return { meta: { changes: 1 } };
     }
-    const [
-      titleHe,
-      subtitleHe,
-      bodyHe,
-      titleEn,
-      subtitleEn,
-      bodyEn,
-      timestamp,
-      slotKey,
-      authorId,
-      articleId,
-    ] = this.args;
-    const slot = this.database.slot;
-    const allowed = slot.active === 1 &&
-      slot.slot_key === slotKey &&
-      slot.author_id === authorId &&
-      slot.article_id === articleId;
-    if (!allowed) return { meta: { changes: 0 } };
-    Object.assign(slot, {
-      title_he: titleHe,
-      subtitle_he: subtitleHe,
-      body_he: bodyHe,
-      title_en: titleEn,
-      subtitle_en: subtitleEn,
-      body_en: bodyEn,
-      updated_at: timestamp,
-      last_used_at: timestamp,
-    });
-    return { meta: { changes: 1 } };
+
+    if (this.sql.startsWith("UPDATE article_version")) {
+      const [timestamp, versionId, slotKey, draftUpdatedAt] = this.args;
+      const version = db.versions.find((item) => item.version_id === versionId);
+      const ready = db.draft && db.draft.slot_key === slotKey &&
+        db.draft.updated_at === draftUpdatedAt &&
+        db.draft.he_saved_at && db.draft.en_saved_at;
+      if (!version || version.status !== "published" || !ready) {
+        return { meta: { changes: 0 } };
+      }
+      version.status = "replaced";
+      version.replaced_at = timestamp;
+      return { meta: { changes: 1 } };
+    }
+
+    if (this.sql.startsWith("INSERT INTO article_version")) {
+      const [versionId, articleId, versionNumber, timestamp, slotKey, draftUpdatedAt] = this.args;
+      const draft = db.draft;
+      const ready = draft && draft.slot_key === slotKey &&
+        draft.updated_at === draftUpdatedAt && draft.he_saved_at && draft.en_saved_at;
+      if (!ready || db.versions.some((item) => item.version_id === versionId)) {
+        return { meta: { changes: 0 } };
+      }
+      db.versions.push({
+        version_id: versionId,
+        article_id: articleId,
+        version_number: versionNumber,
+        status: "published",
+        title_he: draft.title_he,
+        subtitle_he: draft.subtitle_he,
+        body_he: draft.body_he,
+        title_en: draft.title_en,
+        subtitle_en: draft.subtitle_en,
+        body_en: draft.body_en,
+        created_at: draft.created_at,
+        draft_saved_at: draft.updated_at,
+        published_at: timestamp,
+        replaced_at: null,
+      });
+      return { meta: { changes: 1 } };
+    }
+
+    if (this.sql.startsWith("UPDATE remote_article_slot")) {
+      const [
+        versionId,
+        titleHe,
+        subtitleHe,
+        bodyHe,
+        titleEn,
+        subtitleEn,
+        bodyEn,
+        timestamp,
+        slotKey,
+        authorId,
+        articleId,
+        previousVersionId,
+      ] = this.args;
+      const newVersion = db.versions.find((item) => item.version_id === versionId);
+      const allowed = slot.active === 1 && slot.slot_key === slotKey &&
+        slot.author_id === authorId && slot.article_id === articleId &&
+        slot.current_version_id === previousVersionId && newVersion;
+      if (!allowed) return { meta: { changes: 0 } };
+      Object.assign(slot, {
+        current_version_id: versionId,
+        title_he: titleHe,
+        subtitle_he: subtitleHe,
+        body_he: bodyHe,
+        title_en: titleEn,
+        subtitle_en: subtitleEn,
+        body_en: bodyEn,
+        published_at: timestamp,
+        updated_at: timestamp,
+        last_used_at: timestamp,
+      });
+      return { meta: { changes: 1 } };
+    }
+
+    if (this.sql.startsWith("DELETE FROM article_draft")) {
+      const [slotKey, draftUpdatedAt] = this.args;
+      if (!db.draft || db.draft.slot_key !== slotKey || db.draft.updated_at !== draftUpdatedAt) {
+        return { meta: { changes: 0 } };
+      }
+      db.draft = null;
+      return { meta: { changes: 1 } };
+    }
+
+    return { meta: { changes: 0 } };
   }
 }
 
 class MemoryD1 {
-  constructor(slot) {
+  constructor(slot, version) {
     this.slot = slot;
+    this.versions = [version];
+    this.draft = null;
   }
 
   prepare(sql) {
     return new MemoryStatement(this, sql);
   }
 
+  async batch(statements) {
+    const snapshot = structuredClone({ slot: this.slot, versions: this.versions, draft: this.draft });
+    try {
+      const results = [];
+      for (const statement of statements) results.push(await statement.run());
+      return results;
+    } catch (error) {
+      this.slot = snapshot.slot;
+      this.versions = snapshot.versions;
+      this.draft = snapshot.draft;
+      throw error;
+    }
+  }
+
+  currentVersion() {
+    return this.versions.find((item) => item.version_id === this.slot.current_version_id);
+  }
+
+  authRow() {
+    const version = this.currentVersion();
+    const draft = this.draft;
+    return {
+      ...this.slot,
+      version_number: version.version_number,
+      title_he: version.title_he,
+      subtitle_he: version.subtitle_he,
+      body_he: version.body_he,
+      title_en: version.title_en,
+      subtitle_en: version.subtitle_en,
+      body_en: version.body_en,
+      published_at: version.published_at,
+      source_he: draft?.source_he,
+      draft_title_he: draft?.title_he,
+      draft_subtitle_he: draft?.subtitle_he,
+      draft_body_he: draft?.body_he,
+      he_saved_at: draft?.he_saved_at,
+      source_en: draft?.source_en,
+      draft_title_en: draft?.title_en,
+      draft_subtitle_en: draft?.subtitle_en,
+      draft_body_en: draft?.body_en,
+      en_saved_at: draft?.en_saved_at,
+      draft_created_at: draft?.created_at,
+      draft_updated_at: draft?.updated_at,
+    };
+  }
+
   publicRow(includeBody, language) {
     const slot = this.slot;
+    const version = this.currentVersion();
     const suffix = language === "en" ? "en" : "he";
     return {
       id: slot.article_id,
       language: suffix,
-      title: slot[`title_${suffix}`],
-      summary: slot[`subtitle_${suffix}`],
-      subtitle: slot[`subtitle_${suffix}`],
-      ...(includeBody ? { body: slot[`body_${suffix}`] } : {}),
+      title: version[`title_${suffix}`],
+      summary: version[`subtitle_${suffix}`],
+      subtitle: version[`subtitle_${suffix}`],
+      ...(includeBody ? { body: version[`body_${suffix}`] } : {}),
       author: slot[`display_name_${suffix}`],
       column_name: slot[`column_name_${suffix}`],
-      published_at: slot.published_at,
-      updated_at: slot.updated_at,
+      published_at: version.published_at,
+      updated_at: version.published_at,
     };
   }
 }
 
 async function fixture() {
   const token = "pilot-token-" + "x".repeat(40);
+  const publishedAt = "2026-08-29T00:00:00.000Z";
   const slot = {
     slot_key: "primary",
     author_id: "author-1",
@@ -110,37 +247,43 @@ async function fixture() {
     column_name_en: "Opinion",
     token_hash: await sha256Hex(token),
     active: 1,
+    current_version_id: "version-1",
     title_he: "כותרת מקורית לכתבת הפיילוט",
     subtitle_he: "כותרת משנה מקורית",
     body_he: "גוף הכתבה המקורי. ".repeat(18),
     title_en: "Original headline for the fixed pilot article",
     subtitle_en: "Original English subheadline",
     body_en: "This is the original body of the fixed pilot article. ".repeat(8),
-    published_at: "2026-08-29T00:00:00.000Z",
-    updated_at: "2026-08-29T00:00:00.000Z",
+    published_at: publishedAt,
+    updated_at: publishedAt,
     last_used_at: null,
+  };
+  const version = {
+    version_id: "version-1",
+    article_id: slot.article_id,
+    version_number: 1,
+    status: "published",
+    title_he: slot.title_he,
+    subtitle_he: slot.subtitle_he,
+    body_he: slot.body_he,
+    title_en: slot.title_en,
+    subtitle_en: slot.subtitle_en,
+    body_en: slot.body_en,
+    created_at: publishedAt,
+    draft_saved_at: publishedAt,
+    published_at: publishedAt,
+    replaced_at: null,
   };
   return {
     token,
     env: {
-      DB: new MemoryD1(slot),
+      DB: new MemoryD1(slot, version),
       PUBLIC_ARTICLE_BASE: "https://example.test/article/",
     },
   };
 }
 
-function updateRequest(token, payload) {
-  return new Request("https://worker.test/api/article", {
-    method: "PUT",
-    headers: {
-      authorization: `Bearer ${token}`,
-      "content-type": "application/json",
-    },
-    body: JSON.stringify(payload),
-  });
-}
-
-const validPayload = Object.freeze({
+const validArticle = Object.freeze({
   he: Object.freeze({
     title: "כותרת מעודכנת לכתבת הפיילוט הקבועה",
     subtitle: "כותרת משנה מעודכנת",
@@ -154,20 +297,53 @@ const validPayload = Object.freeze({
       "\n\nThis second paragraph completes the test article.",
   }),
 });
-test("serves a protected editor for one fixed article", async () => {
+
+function source(article) {
+  return `${article.title}\n---\n${article.subtitle}\n---\n${article.body}`;
+}
+
+function draftRequest(token, language, article, extra = {}) {
+  return new Request("https://worker.test/api/draft", {
+    method: "PUT",
+    headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+    body: JSON.stringify({ language, source: source(article), ...extra }),
+  });
+}
+
+function publishRequest(token, payload = {}) {
+  return new Request("https://worker.test/api/article", {
+    method: "PUT",
+    headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+async function saveBoth(token, env, article = validArticle) {
+  const he = await worker.fetch(draftRequest(token, "he", article.he), env);
+  const en = await worker.fetch(draftRequest(token, "en", article.en), env);
+  assert.equal(he.status, 200);
+  assert.equal(en.status, 200);
+}
+
+test("serves one-field bilingual editor with preview and no CMS selectors", async () => {
   const response = await worker.fetch(new Request("https://worker.test/desk/"), {});
   const html = await response.text();
   assert.equal(response.status, 200);
   assert.match(response.headers.get("content-security-policy"), /frame-ancestors 'none'/);
-  assert.match(html, /עדכון הכתבה באתר/);
-  assert.match(html, /עברית/);
-  assert.match(html, /English/);
-  assert.match(html, /method:"PUT"/);
-  assert.match(html, /JSON\.stringify\(values\(\)\)/);
+  assert.equal((html.match(/<textarea\b/g) || []).length, 1);
+  assert.match(html, /id="previewButton"/);
+  assert.match(html, /תצוגה מקדימה/);
+  assert.match(html, /api\/draft/);
+  assert.match(html, /גרסת ביניים/);
+  assert.match(html, /הגרסה הקודמת נשמרת בארכיון פנימי/);
+  assert.doesNotMatch(html, /name="(?:article_id|author_id|column_name)"/);
   assert.doesNotMatch(html, /api\/publish|Google Docs|QR/);
+  const clientScript = html.match(/<script nonce="[^"]+">([\s\S]*?)<\/script>/)?.[1];
+  assert.ok(clientScript, "editor client script was not found");
+  assert.doesNotThrow(() => new Function(clientScript));
 });
 
-test("loads only the authorized writer and their fixed article content", async () => {
+test("loads only the authorized writer, current version and draft state", async () => {
   const { token, env } = await fixture();
   const response = await worker.fetch(new Request("https://worker.test/api/me", {
     headers: { authorization: `Bearer ${token}` },
@@ -177,26 +353,91 @@ test("loads only the authorized writer and their fixed article content", async (
   assert.equal(data.authors.he, "כותב הפיילוט");
   assert.equal(data.authors.en, "Pilot Writer");
   assert.equal(data.article.he.title, env.DB.slot.title_he);
-  assert.equal(data.article.en.title, env.DB.slot.title_en);
+  assert.match(data.draft.he.source, /^כותרת מקורית/);
+  assert.equal(data.draft.he.savedAt, null);
+  assert.equal(data.draft.ready, false);
   assert.equal(data.article_id, undefined);
   assert.equal(data.token_hash, undefined);
+  assert.equal(data.current_version_id, undefined);
 });
 
-test("updates the same article without creating another one", async () => {
+test("saves each parsed language draft with a timestamp", async () => {
+  const { token, env } = await fixture();
+  const heResponse = await worker.fetch(draftRequest(token, "he", validArticle.he), env);
+  const he = await heResponse.json();
+  assert.equal(heResponse.status, 200);
+  assert.equal(he.language, "he");
+  assert.equal(he.preview.title, validArticle.he.title);
+  assert.match(he.savedAt, /^\d{4}-\d{2}-\d{2}T/);
+  assert.equal(he.ready, false);
+
+  const enResponse = await worker.fetch(draftRequest(token, "en", validArticle.en), env);
+  const en = await enResponse.json();
+  assert.equal(enResponse.status, 200);
+  assert.equal(en.ready, true);
+  assert.equal(env.DB.draft.title_he, validArticle.he.title);
+  assert.equal(env.DB.draft.title_en, validArticle.en.title);
+  assert.ok(env.DB.draft.he_saved_at);
+  assert.ok(env.DB.draft.en_saved_at);
+
+  const meResponse = await worker.fetch(new Request("https://worker.test/api/me", {
+    headers: { authorization: `Bearer ${token}` },
+  }), env);
+  const me = await meResponse.json();
+  assert.equal(me.draft.ready, true);
+  assert.equal(me.draft.he.savedAt, env.DB.draft.he_saved_at);
+  assert.equal(me.draft.en.savedAt, env.DB.draft.en_saved_at);
+});
+
+test("rejects malformed separators and client-selected draft metadata", async () => {
+  const { token, env } = await fixture();
+  const malformed = await worker.fetch(new Request("https://worker.test/api/draft", {
+    method: "PUT",
+    headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+    body: JSON.stringify({ language: "he", source: "כותרת תקינה\n---\nללא מפריד שני" }),
+  }), env);
+  assert.equal(malformed.status, 422);
+
+  const metadata = await worker.fetch(
+    draftRequest(token, "he", validArticle.he, { article_id: "another-article" }),
+    env,
+  );
+  assert.equal(metadata.status, 422);
+  assert.equal(env.DB.draft, null);
+});
+
+test("requires saved drafts in both languages before publishing", async () => {
+  const { token, env } = await fixture();
+  await worker.fetch(draftRequest(token, "he", validArticle.he), env);
+  const response = await worker.fetch(publishRequest(token), env);
+  assert.equal(response.status, 409);
+  assert.equal(env.DB.versions.length, 1);
+  assert.equal(env.DB.currentVersion().version_id, "version-1");
+});
+
+test("publishes one fixed article and preserves the replaced version", async () => {
   const { token, env } = await fixture();
   const originalId = env.DB.slot.article_id;
-  const originalPublishedAt = env.DB.slot.published_at;
+  const originalPublishedAt = env.DB.currentVersion().published_at;
+  await saveBoth(token, env);
+  const draftSavedAt = env.DB.draft.updated_at;
 
-  const updateResponse = await worker.fetch(updateRequest(token, validPayload), env);
-  const updated = await updateResponse.json();
-  assert.equal(updateResponse.status, 200);
+  const response = await worker.fetch(publishRequest(token), env);
+  const updated = await response.json();
+  assert.equal(response.status, 200);
   assert.equal(updated.article.id, originalId);
-  assert.equal(updated.article.publishedAt, originalPublishedAt);
+  assert.notEqual(updated.article.publishedAt, originalPublishedAt);
   assert.equal(env.DB.slot.article_id, originalId);
-  assert.equal(env.DB.slot.title_he, validPayload.he.title);
-  assert.equal(env.DB.slot.title_en, validPayload.en.title);
+  assert.equal(env.DB.versions.length, 2);
+  assert.equal(env.DB.versions[0].status, "replaced");
+  assert.equal(env.DB.versions[0].replaced_at, updated.article.publishedAt);
+  assert.equal(env.DB.currentVersion().status, "published");
+  assert.equal(env.DB.currentVersion().version_number, 2);
+  assert.equal(env.DB.currentVersion().draft_saved_at, draftSavedAt);
+  assert.equal(env.DB.currentVersion().title_he, validArticle.he.title);
+  assert.equal(env.DB.currentVersion().title_en, validArticle.en.title);
+  assert.equal(env.DB.draft, null);
   assert.match(updated.articleUrls.he, /id=pilot-2026-08-29/);
-  assert.match(updated.articleUrls.he, /lang=he/);
   assert.match(updated.articleUrls.en, /lang=en/);
 
   const listResponse = await worker.fetch(
@@ -205,56 +446,43 @@ test("updates the same article without creating another one", async () => {
   );
   const list = await listResponse.json();
   assert.equal(list.articles.length, 1);
-  assert.equal(list.articles[0].id, originalId);
-  assert.equal(list.articles[0].title, validPayload.he.title);
-
-  const englishListResponse = await worker.fetch(
-    new Request("https://worker.test/api/articles?lang=en&limit=50"),
-    env,
-  );
-  const englishList = await englishListResponse.json();
-  assert.equal(englishList.articles.length, 1);
-  assert.equal(englishList.articles[0].id, originalId);
-  assert.equal(englishList.articles[0].title, validPayload.en.title);
+  assert.equal(list.articles[0].title, validArticle.he.title);
+  assert.equal(list.articles[0].publishedAt, updated.article.publishedAt);
 
   const articleResponse = await worker.fetch(
-    new Request(`https://worker.test/api/articles/${originalId}`),
-    env,
-  );
-  const article = await articleResponse.json();
-  assert.equal(article.article.title, validPayload.he.title);
-  assert.equal(article.article.body.length, 2);
-
-  const englishArticleResponse = await worker.fetch(
     new Request(`https://worker.test/api/articles/${originalId}?lang=en`),
     env,
   );
-  const englishArticle = await englishArticleResponse.json();
-  assert.equal(englishArticle.article.title, validPayload.en.title);
-  assert.equal(englishArticle.article.language, "en");
+  const article = await articleResponse.json();
+  assert.equal(article.article.title, validArticle.en.title);
+  assert.equal(article.article.language, "en");
+  assert.equal(article.article.body.length, 2);
 });
 
-test("rate limits repeated updates to the fixed article", async () => {
+test("rejects publication metadata even when content-length is unavailable", async () => {
   const { token, env } = await fixture();
-  const first = await worker.fetch(updateRequest(token, validPayload), env);
-  const second = await worker.fetch(updateRequest(token, validPayload), env);
-  assert.equal(first.status, 200);
-  assert.equal(second.status, 429);
-});
-
-test("rejects client-selected metadata and preserves the fixed article", async () => {
-  const { token, env } = await fixture();
-  const original = { ...env.DB.slot };
-  const response = await worker.fetch(updateRequest(token, {
-    ...validPayload,
-    article_id: "another-article",
-  }), env);
+  await saveBoth(token, env);
+  const request = publishRequest(token, { article_id: "another-article" });
+  request.headers.delete("content-length");
+  const response = await worker.fetch(request, env);
   const data = await response.json();
   assert.equal(response.status, 422);
   assert.match(data.error, /שדות שאינם מורשים/);
-  assert.equal(env.DB.slot.article_id, original.article_id);
-  assert.equal(env.DB.slot.title_he, original.title_he);
-  assert.equal(env.DB.slot.title_en, original.title_en);
+  assert.equal(env.DB.versions.length, 1);
+  assert.equal(env.DB.slot.article_id, "pilot-2026-08-29");
+});
+
+test("rate limits a second publication while retaining its drafts", async () => {
+  const { token, env } = await fixture();
+  await saveBoth(token, env);
+  const first = await worker.fetch(publishRequest(token), env);
+  assert.equal(first.status, 200);
+
+  await saveBoth(token, env);
+  const second = await worker.fetch(publishRequest(token), env);
+  assert.equal(second.status, 429);
+  assert.ok(env.DB.draft);
+  assert.equal(env.DB.versions.length, 2);
 });
 
 test("removes the old create endpoint", async () => {
@@ -262,13 +490,13 @@ test("removes the old create endpoint", async () => {
   const response = await worker.fetch(new Request("https://worker.test/api/publish", {
     method: "POST",
     headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
-    body: JSON.stringify(validPayload),
+    body: JSON.stringify(validArticle),
   }), env);
   assert.equal(response.status, 404);
-  assert.equal(env.DB.slot.title_he, "כותרת מקורית לכתבת הפיילוט");
+  assert.equal(env.DB.versions.length, 1);
 });
 
-test("rejects an unknown personal link and a different article id", async () => {
+test("rejects an unknown link and a different article id", async () => {
   const { env } = await fixture();
   const authResponse = await worker.fetch(new Request("https://worker.test/api/me", {
     headers: { authorization: `Bearer ${"z".repeat(44)}` },
@@ -282,12 +510,12 @@ test("rejects an unknown personal link and a different article id", async () => 
   assert.equal(articleResponse.status, 404);
 });
 
-test("revocation blocks updates but keeps the last public version", async () => {
+test("revocation blocks draft writes while keeping the public version", async () => {
   const { token, env } = await fixture();
   env.DB.slot.active = 0;
 
-  const updateResponse = await worker.fetch(updateRequest(token, validPayload), env);
-  assert.equal(updateResponse.status, 401);
+  const draftResponse = await worker.fetch(draftRequest(token, "he", validArticle.he), env);
+  assert.equal(draftResponse.status, 401);
 
   const publicResponse = await worker.fetch(
     new Request("https://worker.test/api/articles/pilot-2026-08-29"),

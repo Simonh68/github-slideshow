@@ -10,6 +10,7 @@ if (!displayNameHe || !displayNameEn || !columnNameHe || !columnNameEn) {
 
 const sqlQuote = (value) => `'${String(value).replaceAll("'", "''")}'`;
 const authorId = crypto.randomUUID();
+const versionId = crypto.randomUUID();
 const token = crypto.randomBytes(32).toString("base64url");
 const tokenHash = crypto.createHash("sha256").update(token).digest("hex");
 const createdAt = new Date().toISOString();
@@ -38,20 +39,33 @@ if (!sources.he.id || sources.he.id !== sources.en.id ||
 const editorUrl = new URL("https://independent-news-pilot.independent-news-pilot-worker.workers.dev/desk/");
 editorUrl.hash = new URLSearchParams({ token }).toString();
 
-const sql = `INSERT INTO remote_article_slot
+const initialPublishedAt = sources.he.publishedAt || createdAt;
+const initialUpdatedAt = sources.he.updatedAt || initialPublishedAt;
+
+const sql = `INSERT INTO article_version
+  (version_id, article_id, version_number, status,
+   title_he, subtitle_he, body_he, title_en, subtitle_en, body_en,
+   created_at, draft_saved_at, published_at, replaced_at)
+VALUES
+  (${sqlQuote(versionId)}, ${sqlQuote(sources.he.id)}, 1, 'published',
+   ${sqlQuote(sources.he.title)}, ${sqlQuote(sources.he.summary || "")}, ${sqlQuote(bodies.he)},
+   ${sqlQuote(sources.en.title)}, ${sqlQuote(sources.en.summary || "")}, ${sqlQuote(bodies.en)},
+   ${sqlQuote(initialUpdatedAt)}, ${sqlQuote(initialUpdatedAt)}, ${sqlQuote(initialPublishedAt)}, NULL);
+
+INSERT INTO remote_article_slot
   (slot_key, author_id, article_id, display_name_he, display_name_en,
    column_name_he, column_name_en,
-   token_hash, active, title_he, subtitle_he, body_he,
+   token_hash, active, current_version_id, title_he, subtitle_he, body_he,
    title_en, subtitle_en, body_en, published_at, updated_at, created_at, last_used_at)
 VALUES
   ('primary', ${sqlQuote(authorId)}, ${sqlQuote(sources.he.id)},
    ${sqlQuote(displayNameHe)}, ${sqlQuote(displayNameEn)},
    ${sqlQuote(columnNameHe)}, ${sqlQuote(columnNameEn)},
-   ${sqlQuote(tokenHash)}, 1, ${sqlQuote(sources.he.title)},
+   ${sqlQuote(tokenHash)}, 1, ${sqlQuote(versionId)}, ${sqlQuote(sources.he.title)},
    ${sqlQuote(sources.he.summary || "")}, ${sqlQuote(bodies.he)},
    ${sqlQuote(sources.en.title)}, ${sqlQuote(sources.en.summary || "")},
-   ${sqlQuote(bodies.en)}, ${sqlQuote(sources.he.publishedAt || createdAt)},
-   ${sqlQuote(sources.he.updatedAt || createdAt)}, ${sqlQuote(createdAt)}, NULL);`;
+   ${sqlQuote(bodies.en)}, ${sqlQuote(initialPublishedAt)},
+   ${sqlQuote(initialUpdatedAt)}, ${sqlQuote(createdAt)}, NULL);`;
 
 console.log("PERSONAL EDITOR LINK (send only to the authorized writer):");
 console.log(editorUrl.toString());

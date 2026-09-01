@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  parseArticleSource,
   publicArticle,
   sha256Hex,
   validateArticle,
   validateBilingualArticle,
+  validateDraftInput,
 } from "../src/core.js";
 
 test("validates and normalizes an article", () => {
@@ -66,6 +68,39 @@ test("rejects missing language content and top-level metadata", () => {
   assert.match(missing.errors[0], /English/);
 
   const metadata = validateBilingualArticle({ he: {}, en: {}, article_id: "other" });
+  assert.equal(metadata.ok, false);
+  assert.match(metadata.errors[0], /שדות שאינם מורשים/);
+});
+
+test("splits one pasted source into the three publishing fields", () => {
+  const result = parseArticleSource(
+    `  כותרת   תקינה לפיילוט  \r\n---\r\nכותרת   משנה\r\n---\r\n${"תוכן תקין. ".repeat(30)}`,
+  );
+  assert.equal(result.ok, true);
+  assert.equal(result.value.title, "כותרת תקינה לפיילוט");
+  assert.equal(result.value.subtitle, "כותרת משנה");
+  assert.match(result.source, /\n---\n/);
+  assert.doesNotMatch(result.source, /\r/);
+});
+
+test("requires exactly two separator lines in pasted source", () => {
+  for (const source of [
+    "כותרת תקינה\n---\nתוכן ללא מפריד שני",
+    "כותרת תקינה\n---\nמשנה\n---\nגוף\n---\nנספח",
+  ]) {
+    const result = parseArticleSource(source);
+    assert.equal(result.ok, false);
+    assert.match(result.errors[0], /שתי שורות מפרידות/);
+  }
+});
+
+test("accepts only language and source in an intermediate draft", () => {
+  const source = `A valid English headline\n---\nA concise subheadline\n---\n${"Valid article body content. ".repeat(20)}`;
+  const accepted = validateDraftInput({ language: "en", source });
+  assert.equal(accepted.ok, true);
+  assert.equal(accepted.value.article.title, "A valid English headline");
+
+  const metadata = validateDraftInput({ language: "en", source, article_id: "another" });
   assert.equal(metadata.ok, false);
   assert.match(metadata.errors[0], /שדות שאינם מורשים/);
 });

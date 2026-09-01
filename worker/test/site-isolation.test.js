@@ -34,3 +34,16 @@ test("article page requests the selected language variant of the same remote id"
   const html = await readFile(articleUrl, "utf8");
   assert.match(html, /api\+"\/api\/articles\/"\+encodeURIComponent\(id\)\+"\?lang="\+lang/);
 });
+
+test("public pages show Jerusalem publication date and time on an aligned grid", async () => {
+  const site = await readFile(siteUrl, "utf8");
+  const article = await readFile(articleUrl, "utf8");
+  assert.match(site, /id="leadPublished"/);
+  assert.match(site, /timeZone:"Asia\/Jerusalem"/);
+  assert.match(article, /timeZone:"Asia\/Jerusalem"/);
+  assert.match(article, /hour:"2-digit",minute:"2-digit"/);
+  assert.match(
+    site,
+    /\.lower\{display:grid;grid-template-columns:minmax\(0,2\.15fr\) minmax\(300px,\.85fr\)/,
+  );
+});

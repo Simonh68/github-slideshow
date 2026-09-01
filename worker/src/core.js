@@ -8,6 +8,7 @@ export const ARTICLE_LIMITS = Object.freeze({
 
 const ARTICLE_FIELDS = new Set(["title", "subtitle", "body"]);
 const BILINGUAL_FIELDS = new Set(["he", "en"]);
+const DRAFT_FIELDS = new Set(["language", "source"]);
 
 function singleLine(value) {
   return String(value ?? "").replace(/\s+/g, " ").trim();
@@ -87,6 +88,51 @@ export function validateBilingualArticle(input) {
   }
 
   return errors.length ? { ok: false, errors } : { ok: true, value };
+}
+
+export function parseArticleSource(source) {
+  if (typeof source !== "string") {
+    return { ok: false, errors: ["יש להדביק טקסט בשדה ההזנה."] };
+  }
+
+  const normalized = source.replace(/\r\n?/g, "\n").trim();
+  const lines = normalized.split("\n");
+  const separators = lines
+    .map((line, index) => line.trim() === "---" ? index : -1)
+    .filter((index) => index >= 0);
+
+  if (separators.length !== 2) {
+    return {
+      ok: false,
+      errors: ["יש להשתמש בשתי שורות מפרידות של --- בין הכותרת, כותרת המשנה וגוף הכתבה."],
+    };
+  }
+
+  const [first, second] = separators;
+  const checked = validateArticle({
+    title: lines.slice(0, first).join("\n"),
+    subtitle: lines.slice(first + 1, second).join("\n"),
+    body: lines.slice(second + 1).join("\n"),
+  });
+  return checked.ok
+    ? { ok: true, source: normalized, value: checked.value }
+    : checked;
+}
+
+export function validateDraftInput(input) {
+  if (!input || typeof input !== "object" || Array.isArray(input)) {
+    return { ok: false, errors: ["הבקשה אינה תקינה."] };
+  }
+  if (Object.keys(input).some((field) => !DRAFT_FIELDS.has(field))) {
+    return { ok: false, errors: ["הבקשה כוללת שדות שאינם מורשים."] };
+  }
+  if (input.language !== "he" && input.language !== "en") {
+    return { ok: false, errors: ["השפה אינה מורשית."] };
+  }
+  const parsed = parseArticleSource(input.source);
+  return parsed.ok
+    ? { ok: true, value: { language: input.language, source: parsed.source, article: parsed.value } }
+    : parsed;
 }
 
 export async function sha256Hex(value) {
