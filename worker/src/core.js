@@ -7,6 +7,7 @@ export const ARTICLE_LIMITS = Object.freeze({
 });
 
 const ARTICLE_FIELDS = new Set(["title", "subtitle", "body"]);
+const BILINGUAL_FIELDS = new Set(["he", "en"]);
 
 function singleLine(value) {
   return String(value ?? "").replace(/\s+/g, " ").trim();
@@ -57,6 +58,32 @@ export function validateArticle(input) {
   }
   if (value.body.length > ARTICLE_LIMITS.bodyMax) {
     errors.push(`גוף הכתבה יכול להכיל עד ${ARTICLE_LIMITS.bodyMax} תווים.`);
+  }
+
+  return errors.length ? { ok: false, errors } : { ok: true, value };
+}
+
+export function validateBilingualArticle(input) {
+  if (!input || typeof input !== "object" || Array.isArray(input)) {
+    return { ok: false, errors: ["הבקשה אינה תקינה."] };
+  }
+
+  const unexpectedFields = Object.keys(input)
+    .filter((field) => !BILINGUAL_FIELDS.has(field));
+  if (unexpectedFields.length) {
+    return { ok: false, errors: ["הבקשה כוללת שדות שאינם מורשים."] };
+  }
+
+  const value = {};
+  const errors = [];
+  for (const language of ["he", "en"]) {
+    const checked = validateArticle(input[language]);
+    if (!checked.ok) {
+      const label = language === "he" ? "עברית" : "English";
+      errors.push(...checked.errors.map((error) => `${label}: ${error}`));
+    } else {
+      value[language] = checked.value;
+    }
   }
 
   return errors.length ? { ok: false, errors } : { ok: true, value };

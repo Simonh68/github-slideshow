@@ -10,6 +10,11 @@ test("schema defines one fixed remote slot and no general CMS tables", async () 
   assert.match(schema, /slot_key TEXT PRIMARY KEY CHECK \(slot_key = 'primary'\)/);
   assert.match(schema, /author_id TEXT NOT NULL UNIQUE/);
   assert.match(schema, /article_id TEXT NOT NULL UNIQUE/);
+  assert.match(schema, /display_name_he TEXT NOT NULL/);
+  assert.match(schema, /display_name_en TEXT NOT NULL/);
+  assert.match(schema, /title_he TEXT NOT NULL/);
+  assert.match(schema, /title_en TEXT NOT NULL/);
+  assert.doesNotMatch(schema, /language TEXT/);
   assert.doesNotMatch(schema, /CREATE TABLE IF NOT EXISTS authors/);
   assert.doesNotMatch(schema, /CREATE TABLE IF NOT EXISTS articles/);
 });

@@ -24,25 +24,33 @@ class MemoryStatement {
     }
     if (this.sql.includes("article_id = ?1")) {
       return this.args[0] === slot.article_id
-        ? this.database.publicRow(true)
+        ? this.database.publicRow(true, this.sql.includes("title_en AS title") ? "en" : "he")
         : null;
     }
     return null;
   }
 
   async all() {
-    const language = this.args[0];
-    if (language && language !== this.database.slot.language) {
-      return { results: [] };
-    }
-    return { results: [this.database.publicRow(false)] };
+    const language = this.sql.includes("title_en AS title") ? "en" : "he";
+    return { results: [this.database.publicRow(false, language)] };
   }
 
   async run() {
     if (!this.sql.startsWith("UPDATE remote_article_slot")) {
       return { meta: { changes: 0 } };
     }
-    const [title, subtitle, body, timestamp, slotKey, authorId, articleId] = this.args;
+    const [
+      titleHe,
+      subtitleHe,
+      bodyHe,
+      titleEn,
+      subtitleEn,
+      bodyEn,
+      timestamp,
+      slotKey,
+      authorId,
+      articleId,
+    ] = this.args;
     const slot = this.database.slot;
     const allowed = slot.active === 1 &&
       slot.slot_key === slotKey &&
@@ -50,9 +58,12 @@ class MemoryStatement {
       slot.article_id === articleId;
     if (!allowed) return { meta: { changes: 0 } };
     Object.assign(slot, {
-      title,
-      subtitle,
-      body,
+      title_he: titleHe,
+      subtitle_he: subtitleHe,
+      body_he: bodyHe,
+      title_en: titleEn,
+      subtitle_en: subtitleEn,
+      body_en: bodyEn,
       updated_at: timestamp,
       last_used_at: timestamp,
     });
@@ -69,17 +80,18 @@ class MemoryD1 {
     return new MemoryStatement(this, sql);
   }
 
-  publicRow(includeBody) {
+  publicRow(includeBody, language) {
     const slot = this.slot;
+    const suffix = language === "en" ? "en" : "he";
     return {
       id: slot.article_id,
-      language: slot.language,
-      title: slot.title,
-      summary: slot.subtitle,
-      subtitle: slot.subtitle,
-      ...(includeBody ? { body: slot.body } : {}),
-      author: slot.display_name,
-      column_name: slot.column_name,
+      language: suffix,
+      title: slot[`title_${suffix}`],
+      summary: slot[`subtitle_${suffix}`],
+      subtitle: slot[`subtitle_${suffix}`],
+      ...(includeBody ? { body: slot[`body_${suffix}`] } : {}),
+      author: slot[`display_name_${suffix}`],
+      column_name: slot[`column_name_${suffix}`],
       published_at: slot.published_at,
       updated_at: slot.updated_at,
     };
@@ -92,14 +104,18 @@ async function fixture() {
     slot_key: "primary",
     author_id: "author-1",
     article_id: "pilot-2026-08-29",
-    display_name: "כותב הפיילוט",
-    column_name: "דעות",
-    language: "he",
+    display_name_he: "כותב הפיילוט",
+    display_name_en: "Pilot Writer",
+    column_name_he: "דעות",
+    column_name_en: "Opinion",
     token_hash: await sha256Hex(token),
     active: 1,
-    title: "כותרת מקורית לכתבת הפיילוט",
-    subtitle: "כותרת משנה מקורית",
-    body: "גוף הכתבה המקורי. ".repeat(18),
+    title_he: "כותרת מקורית לכתבת הפיילוט",
+    subtitle_he: "כותרת משנה מקורית",
+    body_he: "גוף הכתבה המקורי. ".repeat(18),
+    title_en: "Original headline for the fixed pilot article",
+    subtitle_en: "Original English subheadline",
+    body_en: "This is the original body of the fixed pilot article. ".repeat(8),
     published_at: "2026-08-29T00:00:00.000Z",
     updated_at: "2026-08-29T00:00:00.000Z",
     last_used_at: null,
@@ -125,10 +141,18 @@ function updateRequest(token, payload) {
 }
 
 const validPayload = Object.freeze({
-  title: "כותרת מעודכנת לכתבת הפיילוט הקבועה",
-  subtitle: "כותרת משנה מעודכנת",
-  body: "פסקת פתיחה מעודכנת לפיילוט. ".repeat(18) +
-    "\n\nפסקה שנייה שמסיימת את כתבת הבדיקה.",
+  he: Object.freeze({
+    title: "כותרת מעודכנת לכתבת הפיילוט הקבועה",
+    subtitle: "כותרת משנה מעודכנת",
+    body: "פסקת פתיחה מעודכנת לפיילוט. ".repeat(18) +
+      "\n\nפסקה שנייה שמסיימת את כתבת הבדיקה.",
+  }),
+  en: Object.freeze({
+    title: "Updated headline for the fixed pilot article",
+    subtitle: "Updated English subheadline",
+    body: "This is the updated opening paragraph for the fixed pilot article. ".repeat(8) +
+      "\n\nThis second paragraph completes the test article.",
+  }),
 });
 test("serves a protected editor for one fixed article", async () => {
   const response = await worker.fetch(new Request("https://worker.test/desk/"), {});
@@ -136,7 +160,10 @@ test("serves a protected editor for one fixed article", async () => {
   assert.equal(response.status, 200);
   assert.match(response.headers.get("content-security-policy"), /frame-ancestors 'none'/);
   assert.match(html, /עדכון הכתבה באתר/);
+  assert.match(html, /עברית/);
+  assert.match(html, /English/);
   assert.match(html, /method:"PUT"/);
+  assert.match(html, /JSON\.stringify\(values\(\)\)/);
   assert.doesNotMatch(html, /api\/publish|Google Docs|QR/);
 });
 
@@ -147,8 +174,10 @@ test("loads only the authorized writer and their fixed article content", async (
   }), env);
   const data = await response.json();
   assert.equal(response.status, 200);
-  assert.equal(data.author, "כותב הפיילוט");
-  assert.equal(data.article.title, env.DB.slot.title);
+  assert.equal(data.authors.he, "כותב הפיילוט");
+  assert.equal(data.authors.en, "Pilot Writer");
+  assert.equal(data.article.he.title, env.DB.slot.title_he);
+  assert.equal(data.article.en.title, env.DB.slot.title_en);
   assert.equal(data.article_id, undefined);
   assert.equal(data.token_hash, undefined);
 });
@@ -164,8 +193,11 @@ test("updates the same article without creating another one", async () => {
   assert.equal(updated.article.id, originalId);
   assert.equal(updated.article.publishedAt, originalPublishedAt);
   assert.equal(env.DB.slot.article_id, originalId);
-  assert.equal(env.DB.slot.title, validPayload.title);
-  assert.match(updated.articleUrl, /id=pilot-2026-08-29/);
+  assert.equal(env.DB.slot.title_he, validPayload.he.title);
+  assert.equal(env.DB.slot.title_en, validPayload.en.title);
+  assert.match(updated.articleUrls.he, /id=pilot-2026-08-29/);
+  assert.match(updated.articleUrls.he, /lang=he/);
+  assert.match(updated.articleUrls.en, /lang=en/);
 
   const listResponse = await worker.fetch(
     new Request("https://worker.test/api/articles?lang=he&limit=50"),
@@ -174,14 +206,32 @@ test("updates the same article without creating another one", async () => {
   const list = await listResponse.json();
   assert.equal(list.articles.length, 1);
   assert.equal(list.articles[0].id, originalId);
+  assert.equal(list.articles[0].title, validPayload.he.title);
+
+  const englishListResponse = await worker.fetch(
+    new Request("https://worker.test/api/articles?lang=en&limit=50"),
+    env,
+  );
+  const englishList = await englishListResponse.json();
+  assert.equal(englishList.articles.length, 1);
+  assert.equal(englishList.articles[0].id, originalId);
+  assert.equal(englishList.articles[0].title, validPayload.en.title);
 
   const articleResponse = await worker.fetch(
     new Request(`https://worker.test/api/articles/${originalId}`),
     env,
   );
   const article = await articleResponse.json();
-  assert.equal(article.article.title, validPayload.title);
+  assert.equal(article.article.title, validPayload.he.title);
   assert.equal(article.article.body.length, 2);
+
+  const englishArticleResponse = await worker.fetch(
+    new Request(`https://worker.test/api/articles/${originalId}?lang=en`),
+    env,
+  );
+  const englishArticle = await englishArticleResponse.json();
+  assert.equal(englishArticle.article.title, validPayload.en.title);
+  assert.equal(englishArticle.article.language, "en");
 });
 
 test("rate limits repeated updates to the fixed article", async () => {
@@ -198,14 +248,13 @@ test("rejects client-selected metadata and preserves the fixed article", async (
   const response = await worker.fetch(updateRequest(token, {
     ...validPayload,
     article_id: "another-article",
-    language: "en",
   }), env);
   const data = await response.json();
   assert.equal(response.status, 422);
   assert.match(data.error, /שדות שאינם מורשים/);
   assert.equal(env.DB.slot.article_id, original.article_id);
-  assert.equal(env.DB.slot.title, original.title);
-  assert.equal(env.DB.slot.language, original.language);
+  assert.equal(env.DB.slot.title_he, original.title_he);
+  assert.equal(env.DB.slot.title_en, original.title_en);
 });
 
 test("removes the old create endpoint", async () => {
@@ -216,7 +265,7 @@ test("removes the old create endpoint", async () => {
     body: JSON.stringify(validPayload),
   }), env);
   assert.equal(response.status, 404);
-  assert.equal(env.DB.slot.title, "כותרת מקורית לכתבת הפיילוט");
+  assert.equal(env.DB.slot.title_he, "כותרת מקורית לכתבת הפיילוט");
 });
 
 test("rejects an unknown personal link and a different article id", async () => {

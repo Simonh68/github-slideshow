@@ -4,6 +4,7 @@ import {
   publicArticle,
   sha256Hex,
   validateArticle,
+  validateBilingualArticle,
 } from "../src/core.js";
 
 test("validates and normalizes an article", () => {
@@ -34,6 +35,39 @@ test("rejects every field that could select or redefine the article", () => {
     assert.equal(result.ok, false, field);
     assert.match(result.errors[0], /שדות שאינם מורשים/, field);
   }
+});
+
+test("validates two language versions inside one fixed article payload", () => {
+  const result = validateBilingualArticle({
+    he: {
+      title: "כותרת עברית תקינה לכתבה אחת",
+      subtitle: "כותרת משנה בעברית",
+      body: "תוכן עברי תקין. ".repeat(30),
+    },
+    en: {
+      title: "A valid English headline for one article",
+      subtitle: "An English subheadline",
+      body: "Valid English article content. ".repeat(20),
+    },
+  });
+  assert.equal(result.ok, true);
+  assert.deepEqual(Object.keys(result.value), ["he", "en"]);
+});
+
+test("rejects missing language content and top-level metadata", () => {
+  const missing = validateBilingualArticle({
+    he: {
+      title: "כותרת עברית תקינה לכתבה אחת",
+      subtitle: "",
+      body: "תוכן עברי תקין. ".repeat(30),
+    },
+  });
+  assert.equal(missing.ok, false);
+  assert.match(missing.errors[0], /English/);
+
+  const metadata = validateBilingualArticle({ he: {}, en: {}, article_id: "other" });
+  assert.equal(metadata.ok, false);
+  assert.match(metadata.errors[0], /שדות שאינם מורשים/);
 });
 
 test("hashes secrets with SHA-256", async () => {

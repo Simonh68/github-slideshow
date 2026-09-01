@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 
 const siteUrl = new URL("../../index.html", import.meta.url);
+const articleUrl = new URL("../../article/index.html", import.meta.url);
 
 test("remote article updates the lead while the static archive stays isolated", async () => {
   const html = await readFile(siteUrl, "utf8");
@@ -13,4 +14,9 @@ test("remote article updates the lead while the static archive stays isolated", 
   assert.match(remoteLoader[1], /loadStaticArchive\(requestedLang\)/);
   assert.match(remoteLoader[1], /limit=1/);
   assert.doesNotMatch(remoteLoader[1], /applyArchiveItems/);
+});
+
+test("article page requests the selected language variant of the same remote id", async () => {
+  const html = await readFile(articleUrl, "utf8");
+  assert.match(html, /api\+"\/api\/articles\/"\+encodeURIComponent\(id\)\+"\?lang="\+lang/);
 });
