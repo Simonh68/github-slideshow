@@ -36,7 +36,7 @@
 - כתובת ה־Worker היא `https://independent-news-pilot.independent-news-pilot-worker.workers.dev`.
 - המסד ריק: לא נוצר מורשה, לא הופק קישור אישי ולא נשמר אסימון.
 - `api-config.js` נשאר ריק בכוונה, ולכן GitHub Pages ממשיך לפעול מהתוכן הסטטי בלבד.
-- לפני שלב 4 יש לפתוח בדפדפן חיצוני את `/api/health` ולוודא שמתקבל `{"ok":true,"service":"independent-news-pilot"}`. סביבת העבודה חסומה לכתובת החדשה על ידי TLS של ה־proxy המקומי, אף ש־Cloudflare מדווח שהפריסה ונתיב `workers.dev` פעילים.
+- בדיקת הקבלה החיצונית של `/api/health` הושלמה בהצלחה ב־2026-09-01: התקבל `{"ok":true,"service":"independent-news-pilot"}`.
 - להפעלת שלב 4 נדרשים שלושה ערכים קבועים מבעל האתר: שם תצוגה של המורשה, שם המדור ושפת הכתבה (`he` או `en`).
 
 ## ביטול הרשאה
