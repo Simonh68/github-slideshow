@@ -6,6 +6,8 @@ export const ARTICLE_LIMITS = Object.freeze({
   bodyMax: 20000,
 });
 
+const ARTICLE_FIELDS = new Set(["title", "subtitle", "body"]);
+
 function singleLine(value) {
   return String(value ?? "").replace(/\s+/g, " ").trim();
 }
@@ -23,6 +25,15 @@ function articleBody(value) {
 export function validateArticle(input) {
   if (!input || typeof input !== "object" || Array.isArray(input)) {
     return { ok: false, errors: ["הבקשה אינה תקינה."] };
+  }
+
+  const unexpectedFields = Object.keys(input)
+    .filter((field) => !ARTICLE_FIELDS.has(field));
+  if (unexpectedFields.length) {
+    return {
+      ok: false,
+      errors: ["הבקשה כוללת שדות שאינם מורשים."],
+    };
   }
 
   const value = {
@@ -63,11 +74,6 @@ export function bearerToken(request) {
   const header = request.headers.get("authorization") || "";
   const match = /^Bearer\s+([^\s]+)$/i.exec(header);
   return match ? match[1] : "";
-}
-
-export function makeArticleId(now = new Date(), uuid = crypto.randomUUID()) {
-  const day = now.toISOString().slice(0, 10).replaceAll("-", "");
-  return `${day}-${uuid.replaceAll("-", "").slice(0, 10).toLowerCase()}`;
 }
 
 export function publicArticle(row, includeBody = false) {

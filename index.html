@@ -74,16 +74,19 @@
     });
     return true;
   }
-  function loadStaticPublishedArticle(requestedLang){
+  function loadStaticLeadArticle(requestedLang){
     fetch("content/article-"+requestedLang+".json",{cache:"no-store"}).then(function(response){if(!response.ok)throw new Error("article");return response.json()}).then(function(article){applyLeadArticle(article,requestedLang)}).catch(function(){});
+  }
+  function loadStaticArchive(requestedLang){
     fetch("content/index-"+requestedLang+".json",{cache:"no-store"}).then(function(response){if(!response.ok)throw new Error("archive");return response.json()}).then(function(items){applyArchiveItems(items,requestedLang)}).catch(function(){});
   }
   function loadPublishedArticle(requestedLang){
     var api=String(window.NEWS_PILOT_API||"").replace(/\/+$/,"");
-    if(!api){loadStaticPublishedArticle(requestedLang);return}
-    fetch(api+"/api/articles?lang="+requestedLang+"&limit=12",{cache:"no-store"}).then(function(response){if(!response.ok)throw new Error("api");return response.json()}).then(function(data){
-      var items=data&&data.articles;if(!applyArchiveItems(items,requestedLang))throw new Error("empty");applyLeadArticle(items[0],requestedLang);
-    }).catch(function(){loadStaticPublishedArticle(requestedLang)});
+    loadStaticArchive(requestedLang);
+    if(!api){loadStaticLeadArticle(requestedLang);return}
+    fetch(api+"/api/articles?lang="+requestedLang+"&limit=1",{cache:"no-store"}).then(function(response){if(!response.ok)throw new Error("api");return response.json()}).then(function(data){
+      var article=data&&data.articles&&data.articles[0];if(!applyLeadArticle(article,requestedLang))throw new Error("empty");
+    }).catch(function(){loadStaticLeadArticle(requestedLang)});
   }
   function render(){
     var c=content[lang],isEn=lang==="en",page=document.querySelector(".page");

@@ -1,0 +1,7 @@
+# Remote-publishing credentials and local Cloudflare state
+worker/.dev.vars
+worker/.dev.vars.*
+worker/.env
+worker/.env.*
+worker/.wrangler/
+worker/node_modules/

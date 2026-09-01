@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  makeArticleId,
   publicArticle,
   sha256Hex,
   validateArticle,
@@ -18,16 +17,23 @@ test("validates and normalizes an article", () => {
   assert.equal(result.value.subtitle, "כותרת משנה");
   assert.ok(!result.value.body.includes("\n\n\n"));
 });
-
 test("rejects short or oversized fields", () => {
   const result = validateArticle({ title: "קצר", subtitle: "", body: "מעט" });
   assert.equal(result.ok, false);
   assert.equal(result.errors.length, 2);
 });
 
-test("creates stable-format article ids", () => {
-  const id = makeArticleId(new Date("2026-09-01T10:00:00.000Z"), "12345678-abcd-4321-9999-012345678900");
-  assert.equal(id, "20260901-12345678ab");
+test("rejects every field that could select or redefine the article", () => {
+  for (const field of ["id", "article_id", "author_id", "language", "column_name", "active"]) {
+    const result = validateArticle({
+      title: "כותרת תקינה לפיילוט",
+      subtitle: "כותרת משנה",
+      body: "תוכן תקין. ".repeat(30),
+      [field]: "forbidden",
+    });
+    assert.equal(result.ok, false, field);
+    assert.match(result.errors[0], /שדות שאינם מורשים/, field);
+  }
 });
 
 test("hashes secrets with SHA-256", async () => {
@@ -37,9 +43,9 @@ test("hashes secrets with SHA-256", async () => {
   );
 });
 
-test("converts database rows without leaking author internals", () => {
+test("converts database rows without leaking authorization internals", () => {
   const result = publicArticle({
-    id: "20260901-abcdef1234",
+    id: "pilot-2026-08-29",
     language: "he",
     title: "כותרת",
     subtitle: "תקציר",
@@ -49,7 +55,11 @@ test("converts database rows without leaking author internals", () => {
     published_at: "2026-09-01T10:00:00.000Z",
     updated_at: "2026-09-01T10:00:00.000Z",
     token_hash: "must-not-leak",
+    author_id: "must-not-leak",
+    slot_key: "must-not-leak",
   }, true);
   assert.deepEqual(result.body, ["פסקה א", "פסקה ב"]);
   assert.equal(result.token_hash, undefined);
+  assert.equal(result.author_id, undefined);
+  assert.equal(result.slot_key, undefined);
 });
